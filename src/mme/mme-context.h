@@ -169,6 +169,10 @@ typedef struct mme_context_s {
     struct {
         const char *dnn;            /* Emergency APN */
     } emergency;
+
+    struct {
+        bool enabled;
+    } rlos;
 } mme_context_t;
 
 typedef struct mme_sgsn_route_s {
@@ -539,6 +543,18 @@ struct mme_ue_s {
     } while(0)
     int             security_context_available;
     int             mac_failed;
+
+    struct {
+        bool requested;
+        bool active;
+    } rlos;
+
+#define MME_RLOS_ATTACH_REQUESTED(__mME) \
+    ((__mME) && (__mME)->rlos.requested)
+#define MME_RLOS_ATTACH_ACTIVE(__mME) \
+    ((__mME) && (__mME)->rlos.active)
+#define MME_RLOS_NO_SECURITY(__mME) \
+    (MME_RLOS_ATTACH_ACTIVE(__mME) && !SECURITY_CONTEXT_IS_VALID(__mME))
 
     /* Authentication synch failure counter */
     uint8_t auth_synch_fail_count;

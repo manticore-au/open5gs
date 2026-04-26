@@ -2626,6 +2626,18 @@ int mme_context_parse_config(void)
                         } else
                             ogs_warn("unknown key `%s`", emerg_key);
                     }
+                } else if (!strcmp(mme_key, "rlos")) {
+                    ogs_yaml_iter_t rlos_iter;
+                    ogs_yaml_iter_recurse(&mme_iter, &rlos_iter);
+                    while (ogs_yaml_iter_next(&rlos_iter)) {
+                        const char *rlos_key = ogs_yaml_iter_key(&rlos_iter);
+                        ogs_assert(rlos_key);
+                        if (!strcmp(rlos_key, "enabled")) {
+                            self.rlos.enabled =
+                                ogs_yaml_iter_bool(&rlos_iter);
+                        } else
+                            ogs_warn("unknown key `%s`", rlos_key);
+                    }
                 } else
                     ogs_warn("unknown key `%s`", mme_key);
             }

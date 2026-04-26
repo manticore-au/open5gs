@@ -45,13 +45,15 @@ ogs_pkbuf_t *emm_build_attach_accept(
     ogs_nas_mobile_identity_tmsi_t *tmsi = &ms_identity->tmsi;;
     ogs_nas_emergency_number_list_t *emerg_numbers =
         &attach_accept->emergency_number_list;
+    bool plain_attach = MME_RLOS_NO_SECURITY(mme_ue);
 
     ogs_assert(mme_ue);
     ogs_assert(esmbuf);
 
     memset(&message, 0, sizeof(message));
-    message.h.security_header_type =
-       OGS_NAS_SECURITY_HEADER_INTEGRITY_PROTECTED_AND_CIPHERED;
+    message.h.security_header_type = plain_attach ?
+        OGS_NAS_SECURITY_HEADER_PLAIN_NAS_MESSAGE :
+        OGS_NAS_SECURITY_HEADER_INTEGRITY_PROTECTED_AND_CIPHERED;
     message.h.protocol_discriminator = OGS_NAS_PROTOCOL_DISCRIMINATOR_EMM;
 
     message.emm.h.protocol_discriminator = OGS_NAS_PROTOCOL_DISCRIMINATOR_EMM;
@@ -261,7 +263,10 @@ ogs_pkbuf_t *emm_build_attach_accept(
         ogs_debug("    P-TMSI: 0x%08x", tmsi->tmsi);
     }
 
-    pkbuf = nas_eps_security_encode(mme_ue, &message);
+    if (plain_attach)
+        pkbuf = ogs_nas_eps_plain_encode(&message);
+    else
+        pkbuf = nas_eps_security_encode(mme_ue, &message);
     ogs_pkbuf_free(esmbuf);
 
     return pkbuf;

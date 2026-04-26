@@ -62,6 +62,49 @@ typedef enum {
 
 static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
         emm_common_state_e state);
+static int emm_start_local_rlos_attach(
+        ogs_fsm_t *s, enb_ue_t *enb_ue, mme_ue_t *mme_ue);
+
+static int emm_start_local_rlos_attach(
+        ogs_fsm_t *s, enb_ue_t *enb_ue, mme_ue_t *mme_ue)
+{
+    int r, rv;
+
+    ogs_assert(s);
+    ogs_assert(enb_ue);
+    ogs_assert(mme_ue);
+
+    ogs_info("[%s] Starting local RLOS attach", mme_ue->imsi_bcd);
+
+    mme_ue->rlos.active = true;
+    mme_ue->network_access_mode = OGS_NETWORK_ACCESS_MODE_ONLY_PACKET;
+
+    mme_session_remove_all(mme_ue);
+    mme_sess_remove_all(mme_ue);
+    CLEAR_SESSION_CONTEXT(mme_ue);
+
+    CLEAR_SECURITY_CONTEXT(mme_ue);
+    mme_ue->nas_eps.mme.ksi = OGS_NAS_KSI_NO_KEY_IS_AVAILABLE;
+    mme_ue->nas_eps.ue.ksi = OGS_NAS_KSI_NO_KEY_IS_AVAILABLE;
+    mme_ue->selected_int_algorithm = OGS_NAS_SECURITY_ALGORITHMS_EIA0;
+    mme_ue->selected_enc_algorithm = OGS_NAS_SECURITY_ALGORITHMS_EEA0;
+
+    mme_ue_new_guti(mme_ue);
+
+    rv = nas_eps_send_emm_to_esm(mme_ue, &mme_ue->pdn_connectivity_request);
+    if (rv != OGS_OK) {
+        ogs_error("nas_eps_send_emm_to_esm() failed");
+        r = nas_eps_send_attach_reject(enb_ue, mme_ue,
+                OGS_NAS_EMM_CAUSE_PROTOCOL_ERROR_UNSPECIFIED,
+                OGS_NAS_ESM_CAUSE_PROTOCOL_ERROR_UNSPECIFIED);
+        ogs_expect(r == OGS_OK);
+        ogs_assert(r != OGS_ERROR);
+        return OGS_ERROR;
+    }
+
+    OGS_FSM_TRAN(s, &emm_state_initial_context_setup);
+    return OGS_OK;
+}
 
 void emm_state_initial(ogs_fsm_t *s, mme_event_t *e)
 {
@@ -472,6 +515,14 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
                 break;
             }
 
+            if (mme_self()->rlos.enabled &&
+                MME_RLOS_ATTACH_REQUESTED(mme_ue)) {
+                rv = emm_start_local_rlos_attach(s, enb_ue, mme_ue);
+                if (rv != OGS_OK)
+                    MME_RESTORE_CONTEXT_ON_FAILURE(mme_ue, s);
+                break;
+            }
+
             mme_gtp_send_delete_all_sessions(enb_ue, mme_ue,
                     OGS_GTP_DELETE_SEND_AUTHENTICATION_REQUEST);
 
@@ -499,6 +550,14 @@ static void common_register_state(ogs_fsm_t *s, mme_event_t *e,
                 r = nas_eps_send_identity_request(mme_ue);
                 ogs_expect(r == OGS_OK);
                 ogs_assert(r != OGS_ERROR);
+                break;
+            }
+
+            if (mme_self()->rlos.enabled &&
+                MME_RLOS_ATTACH_REQUESTED(mme_ue)) {
+                rv = emm_start_local_rlos_attach(s, enb_ue, mme_ue);
+                if (rv != OGS_OK)
+                    MME_RESTORE_CONTEXT_ON_FAILURE(mme_ue, s);
                 break;
             }
 
@@ -1189,6 +1248,16 @@ void emm_state_authentication(ogs_fsm_t *s, mme_event_t *e)
                 break;
             }
 
+            if (mme_self()->rlos.enabled &&
+                MME_RLOS_ATTACH_REQUESTED(mme_ue)) {
+                rv = emm_start_local_rlos_attach(s, enb_ue, mme_ue);
+                if (rv != OGS_OK) {
+                    ogs_error("emm_start_local_rlos_attach() failed");
+                    MME_RESTORE_CONTEXT_ON_FAILURE(mme_ue, s);
+                }
+                break;
+            }
+
             mme_gtp_send_delete_all_sessions(enb_ue, mme_ue,
                 OGS_GTP_DELETE_SEND_AUTHENTICATION_REQUEST);
 
@@ -1618,15 +1687,17 @@ void emm_state_initial_context_setup(ogs_fsm_t *s, mme_event_t *e)
          * of NAS messages has been established, then the NAS shall discard
          * this message.
          */
-            h.type = e->nas_type;
-            if (h.integrity_protected == 0) {
-                ogs_error("[%s] No Integrity Protected", mme_ue->imsi_bcd);
-                break;
-            }
+            if (!MME_RLOS_NO_SECURITY(mme_ue)) {
+                h.type = e->nas_type;
+                if (h.integrity_protected == 0) {
+                    ogs_error("[%s] No Integrity Protected", mme_ue->imsi_bcd);
+                    break;
+                }
 
-            if (!SECURITY_CONTEXT_IS_VALID(mme_ue)) {
-                ogs_error("[%s] No Security Context", mme_ue->imsi_bcd);
-                break;
+                if (!SECURITY_CONTEXT_IS_VALID(mme_ue)) {
+                    ogs_error("[%s] No Security Context", mme_ue->imsi_bcd);
+                    break;
+                }
             }
 
             /*
@@ -1656,6 +1727,14 @@ void emm_state_initial_context_setup(ogs_fsm_t *s, mme_event_t *e)
                 mme_ue_confirm_p_tmsi(mme_ue);
                 ogs_assert(OGS_OK ==
                     sgsap_send_tmsi_reallocation_complete(mme_ue));
+            }
+
+            if (MME_RLOS_ATTACH_ACTIVE(mme_ue)) {
+                r = s1ap_send_ue_context_release_command(enb_ue,
+                        S1AP_Cause_PR_nas, S1AP_CauseNas_normal_release,
+                        S1AP_UE_CTX_REL_S1_REMOVE_AND_UNLINK, 0);
+                ogs_expect(r == OGS_OK);
+                ogs_assert(r != OGS_ERROR);
             }
 
             OGS_FSM_TRAN(s, &emm_state_registered);

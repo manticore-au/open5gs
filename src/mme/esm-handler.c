@@ -59,6 +59,16 @@ int esm_handle_pdn_connectivity_request(
 
     ogs_assert(MME_UE_HAVE_IMSI(mme_ue));
 
+    if (MME_RLOS_NO_SECURITY(mme_ue)) {
+        ogs_info("[%s] RLOS attach limited to EMM registration only",
+                mme_ue->imsi_bcd);
+        r = nas_eps_send_rlos_attach_accept(
+                sess, OGS_NAS_ESM_CAUSE_REQUEST_REJECTED_UNSPECIFIED);
+        ogs_expect(r == OGS_OK);
+        ogs_assert(r != OGS_ERROR);
+        return OGS_OK;
+    }
+
     if (!SECURITY_CONTEXT_IS_VALID(mme_ue)) {
         ogs_error("No Security Context : IMSI[%s]", mme_ue->imsi_bcd);
         r = nas_eps_send_pdn_connectivity_reject(

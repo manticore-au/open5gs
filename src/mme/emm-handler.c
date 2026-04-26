@@ -78,6 +78,8 @@ int emm_handle_attach_request(enb_ue_t *enb_ue, mme_ue_t *mme_ue,
     memcpy(&mme_ue->nas_eps.attach, eps_attach_type,
             sizeof(ogs_nas_eps_attach_type_t));
     mme_ue->nas_eps.type = MME_EPS_TYPE_ATTACH_REQUEST;
+    mme_ue->rlos.requested = false;
+    mme_ue->rlos.active = false;
 
     ogs_debug("    ATTACH TYPE[%d] TSC[%d] KSI[%d] VALUE[%d]",
             mme_ue->nas_eps.type,
@@ -113,8 +115,14 @@ int emm_handle_attach_request(enb_ue_t *enb_ue, mme_ue_t *mme_ue,
                       mme_ue->nas_eps.attach.value);
             break;
         case OGS_NAS_ATTACH_TYPE_EPS_RLOS_ATTACH:
-                /* fall-through: '"EPS RLOS attach" shall be interpreted as "EPS attach"
-                 * by a network not supporting attach for access to RLOS."'*/
+            if (mme_self()->rlos.enabled) {
+                ogs_info("    Requested EPS_ATTACH_TYPE[3, EPS_RLOS_ATTACH]");
+                mme_ue->rlos.requested = true;
+                mme_ue->nas_eps.attach.value = OGS_NAS_ATTACH_TYPE_EPS_ATTACH;
+                break;
+            }
+            /* fall-through: '"EPS RLOS attach" shall be interpreted as "EPS attach"
+             * by a network not supporting attach for access to RLOS."'*/
         default:
             /* 'All other values are unused and shall be interpreted as "EPS attach",
              * if received by the network' */
@@ -201,7 +209,8 @@ int emm_handle_attach_request(enb_ue_t *enb_ue, mme_ue_t *mme_ue,
                 sizeof(attach_request->ue_additional_security_capability));
     }
 
-    if (mme_selected_int_algorithm(mme_ue) ==
+    if (!mme_ue->rlos.requested &&
+        mme_selected_int_algorithm(mme_ue) ==
             OGS_NAS_SECURITY_ALGORITHMS_EIA0) {
         ogs_warn("Encrypt[0x%x] can be skipped with EEA0, "
             "but Integrity[0x%x] cannot be bypassed with EIA0",
@@ -307,6 +316,14 @@ int emm_handle_attach_complete(
         local.tm_year+1900, local.tm_mon+1, local.tm_mday,
         local.tm_hour, local.tm_min, local.tm_sec,
         (int)local.tm_gmtoff, local.tm_isdst);
+
+    if (MME_RLOS_NO_SECURITY(mme_ue)) {
+        if (attach_complete->esm_message_container.length)
+            ogs_warn("[%s] Ignoring Attach Complete ESM container in RLOS mode",
+                    mme_ue->imsi_bcd);
+        mme_sess_remove_all(mme_ue);
+        return OGS_OK;
+    }
 
     rv = nas_eps_send_emm_to_esm(
             mme_ue, &attach_complete->esm_message_container);

@@ -187,6 +187,61 @@ int nas_eps_send_attach_accept(mme_ue_t *mme_ue)
     return rv;
 }
 
+int nas_eps_send_rlos_attach_accept(
+        mme_sess_t *sess, ogs_nas_esm_cause_t esm_cause)
+{
+    int rv;
+    mme_ue_t *mme_ue = NULL;
+    enb_ue_t *enb_ue = NULL;
+    ogs_pkbuf_t *esmbuf = NULL, *emmbuf = NULL;
+
+    ogs_assert(sess);
+
+    mme_ue = mme_ue_find_by_id(sess->mme_ue_id);
+    if (!mme_ue) {
+        ogs_error("UE(mme-ue) context has already been removed");
+        return OGS_NOTFOUND;
+    }
+
+    enb_ue = enb_ue_find_by_id(mme_ue->enb_ue_id);
+    if (!enb_ue) {
+        ogs_error("S1 context has already been removed");
+        return OGS_NOTFOUND;
+    }
+
+    ogs_info("[%s] RLOS attach accept (PDN rejected)", mme_ue->imsi_bcd);
+
+    esmbuf = esm_build_pdn_connectivity_reject(
+                sess, esm_cause, OGS_GTP_CREATE_IN_ATTACH_REQUEST);
+    if (!esmbuf) {
+        ogs_error("esm_build_pdn_connectivity_reject() failed");
+        return OGS_ERROR;
+    }
+
+    emmbuf = emm_build_attach_accept(mme_ue, esmbuf);
+    if (!emmbuf) {
+        ogs_error("emm_build_attach_accept() failed");
+        return OGS_ERROR;
+    }
+
+    CLEAR_MME_UE_TIMER(mme_ue->t3450);
+    mme_ue->t3450.pkbuf = ogs_pkbuf_copy(emmbuf);
+    if (!mme_ue->t3450.pkbuf) {
+        ogs_error("ogs_pkbuf_copy(mme_ue->t3450.pkbuf) failed");
+        ogs_pkbuf_free(emmbuf);
+        return OGS_ERROR;
+    }
+    ogs_timer_start(mme_ue->t3450.timer,
+            mme_timer_cfg(MME_TIMER_T3450)->duration);
+
+    OGS_ASN_CLEAR_DATA(&mme_ue->ueRadioCapability);
+
+    rv = nas_eps_send_to_downlink_nas_transport(enb_ue, emmbuf);
+    ogs_expect(rv == OGS_OK);
+
+    return rv;
+}
+
 int nas_eps_send_attach_reject(enb_ue_t *enb_ue, mme_ue_t *mme_ue,
     ogs_nas_emm_cause_t emm_cause, ogs_nas_esm_cause_t esm_cause)
 {
